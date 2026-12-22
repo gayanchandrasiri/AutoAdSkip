@@ -1,3 +1,4 @@
+
 package com.example.autoadskip
 
 import android.accessibilityservice.AccessibilityService
@@ -9,7 +10,20 @@ import java.util.Locale
 class AdSkipAccessibilityService : AccessibilityService() {
 
     private var lastClickTime = 0L
-    private var lastButton = ""
+
+    private val supportedPackages = setOf(
+        "com.google.android.youtube"
+    )
+
+    private val skipLabels = setOf(
+        "skip ad",
+        "skip ads",
+        "skip advertisement",
+        "skip advertisements",
+        "skip ad now",
+        "දැන්වීම මඟහරින්න",
+        "දැන්වීම මගහරින්න"
+    )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
 
@@ -24,8 +38,9 @@ class AdSkipAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Do not inspect our own app.
-        if (event.packageName?.toString() == packageName) {
+        val currentPackage = event.packageName?.toString()
+
+        if (currentPackage !in supportedPackages) {
             return
         }
 
@@ -43,45 +58,69 @@ class AdSkipAccessibilityService : AccessibilityService() {
         depth: Int
     ): Boolean {
 
-        if (depth > 12) return false
+        if (depth > 15) return false
+        if (!node.isVisibleToUser) return false
 
-        if (
-            node.isVisibleToUser &&
-            node.isEnabled &&
-            node.isClickable
-        ) {
+        val text = (
+            node.text?.toString()
+                ?: node.contentDescription?.toString()
+                ?: ""
+        ).trim().lowercase(Locale.ROOT)
 
-            val text = (
-                node.text?.toString()
-                    ?: node.contentDescription?.toString()
-                    ?: ""
-            ).trim().lowercase(Locale.ROOT)
+        if (text in skipLabels) {
 
-            if (isSkipButton(text, node)) {
+            val now = SystemClock.elapsedRealtime()
 
-                val now = SystemClock.elapsedRealtime()
+            if (now - lastClickTime < 1500) {
+                return false
+            }
 
-                // Prevent repeated clicks on the same button.
-                if (
-                    text == lastButton &&
-                    now - lastClickTime < 1800
+            var target = node
+            var parent: AccessibilityNodeInfo? = null
+
+            // Find a clickable parent if the text node
+            // itself is not clickable.
+            if (!target.isClickable || !target.isEnabled) {
+                parent = target.parent
+                var depthUp = 0
+
+                while (
+                    parent != null &&
+                    depthUp < 5 &&
+                    (!parent.isClickable || !parent.isEnabled)
                 ) {
+                    val next = parent.parent
+                    parent.recycle()
+                    parent = next
+                    depthUp++
+                }
+
+                if (
+                    parent == null ||
+                    !parent.isClickable ||
+                    !parent.isEnabled
+                ) {
+                    parent?.recycle()
                     return false
                 }
 
-                val clicked = node.performAction(
-                    AccessibilityNodeInfo.ACTION_CLICK
-                )
+                target = parent
+            }
 
-                if (clicked) {
-                    lastButton = text
-                    lastClickTime = now
-                    return true
-                }
+            val clicked = target.performAction(
+                AccessibilityNodeInfo.ACTION_CLICK
+            )
+
+            if (parent != null) {
+                parent.recycle()
+            }
+
+            if (clicked) {
+                lastClickTime = now
+                return true
             }
         }
 
-        // Search child UI elements.
         for (i in 0 until node.childCount) {
 
             val child = node.getChild(i) ?: continue
@@ -98,35 +137,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun isSkipButton(
-        text: String,
-        node: AccessibilityNodeInfo
-    ): Boolean {
-
-        val knownLabels = listOf(
-            "skip ad",
-            "skip ads",
-            "skip advertisement",
-            "skip advertisements",
-            "දැන්වීම මඟහරින්න",
-            "දැන්වීම මගහරින්න"
-        )
-
-        if (
-            knownLabels.any {
-                text == it || text.startsWith("$it ")
-            }
-        ) {
-            return true
-        }
-
-        // Accept a button explicitly labelled "Skip".
-        return text == "skip" &&
-            node.className?.toString()
-                ?.contains("button", ignoreCase = true) == true
-    }
-
     override fun onInterrupt() {
-        // Nothing to interrupt.
+        // No action required.
     }
 }
